@@ -1,0 +1,20 @@
+# Is the coding tool's key hidden on GitHub's machine? Run by hand, in FTL's own repository, before a version is published.
+# It uses invented keys and a stand-in for the AI service: no real key is here, and nothing is spent.
+name: FTL look
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ftl
+          persist-credentials: false
+      - name: Claude Code, at one known version
+        run: sudo npm install --global --silent --no-audit --no-fund "@anthropic-ai/claude-code@$(cat ftl/builder/claude-code.version)"
+      - name: Look for the key, given to the tool and held for it
+        run: sudo /usr/bin/python3 -I ftl/builder/build.py --look

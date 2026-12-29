@@ -1,0 +1,59 @@
+# FTL builds one item with your own coding tool, on two of GitHub's machines.
+#
+# YOUR FILE CALLS THIS ONE. It gets your AI key and nothing else of yours beyond this repository, which it can only read:
+# it never pushes. FTL holds the change, a second clean machine tests it, and only then does FTL's app open a pull request.
+name: FTL build
+on:
+  workflow_call:
+    secrets:
+      # Only the one your project builds with is needed. The other can stay unset.
+      anthropic_api_key:
+        required: false
+      kiro_api_key:
+        required: false
+      # A Claude plan's token. FTL refuses it everywhere but in its own test project: build with an API key.
+      claude_code_oauth_token:
+        required: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  build:
+    # A change FTL already holds is tested again when your main branch moved: no coding tool runs, and your key isn't used.
+    if: ${{ !github.event.client_payload.only_check }}
+    runs-on: ubuntu-24.04
+    # In case the check-in itself fails. The item's own limit is 30 minutes, and the run ends itself at that.
+    timeout-minutes: 45
+    steps:
+      - name: FTL's own files, at the version GitHub signs for
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ftl
+          persist-credentials: false
+      - name: Claude Code, at one known version
+        if: ${{ github.event.client_payload.builder != 'KIRO' }}
+        run: sudo npm install --global --silent --no-audit --no-fund "@anthropic-ai/claude-code@$(cat ftl/builder/claude-code.version)"
+      - name: Kiro, at one known version whose checksum FTL holds
+        if: ${{ github.event.client_payload.builder == 'KIRO' }}
+        run: |
+          read -r version sum < ftl/builder/kiro.version
+          curl -fsSL --retry 3 -o kiro.tar.gz "https://prod.download.cli.kiro.dev/stable/${version}/kirocli-x86_64-linux.tar.gz"
+          echo "${sum}  kiro.tar.gz" | sha256sum -c -
+          sudo tar -xzf kiro.tar.gz -C /usr/local/bin --no-same-owner --strip-components=2 kirocli/bin/kiro-cli
+      - name: Build the item
+        env:
+          FTL_NUMBER: ${{ github.event.client_payload.number }}
+          FTL_ANTHROPIC_API_KEY: ${{ secrets.anthropic_api_key }}
+          FTL_KIRO_API_KEY: ${{ secrets.kiro_api_key }}
+          FTL_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_code_oauth_token }}
+          FTL_REPO_TOKEN: ${{ github.token }}
+        run: >-
+          sudo --preserve-env=ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN,FTL_NUMBER,FTL_ANTHROPIC_API_KEY,FTL_KIRO_API_KEY,FTL_CLAUDE_CODE_OAUTH_TOKEN,FTL_REPO_TOKEN,GITHUB_REPOSITORY
+          /usr/bin/python3 -I ftl/builder/build.py
+  check:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.client_payload.only_check) }}
+    # The clean machine: a new one, that never saw the tool or the key.
+    uses: ./.github/workflows/ftl-check.yml

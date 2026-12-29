@@ -1,0 +1,36 @@
+# The clean machine: it tests the change FTL holds, and never saw the coding tool or your AI key.
+#
+# Called by ftl-build.yml after the build. It is given no secret: the change comes from FTL, and the repository is read
+# with GitHub's own read-only token for this run.
+name: FTL check
+on:
+  workflow_call:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    # In case the check-in itself fails: the run ends itself at 35 minutes.
+    timeout-minutes: 45
+    steps:
+      - name: FTL's own files, at the version GitHub signs for
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ftl
+          persist-credentials: false
+      # Under /opt, because the users the tests run as can't read the runner's home. They can read it and not write it.
+      - name: The scanners, each file by its hash
+        run: |
+          sudo /usr/bin/python3 -I -m venv /opt/ftl-check
+          sudo /opt/ftl-check/bin/python3 -I -m pip install --quiet --disable-pip-version-check --no-deps --only-binary :all: --require-hashes -r ftl/builder/scanners.txt
+      - name: Check the change
+        env:
+          FTL_REPO_TOKEN: ${{ github.token }}
+          # Only when a held change is tested again: this machine then takes the number itself.
+          FTL_NUMBER: ${{ github.event.client_payload.only_check && github.event.client_payload.number || '' }}
+        run: >-
+          sudo --preserve-env=ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN,FTL_REPO_TOKEN,FTL_NUMBER,GITHUB_REPOSITORY
+          /opt/ftl-check/bin/python3 -I ftl/builder/check.py
